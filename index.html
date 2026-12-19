@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <title>ASCII Camera — Live Character Viewfinder</title>
+  <meta
+    name="description"
+    content="Turn your iPhone, iPad, Android, or desktop camera into a real-time ASCII art viewfinder with custom palettes, character sets, PNG export, and instant text copy."
+  />
+
+  <!-- iOS & Android PWA / Fullscreen Camera Meta -->
+  <meta name="theme-color" content="#09090b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ASCII Cam" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+
+  <!-- Crisp Monospace & UI Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main id="app" class="camera-shell" aria-label="ASCII Camera Viewfinder">
+    <!-- Hidden video element kept in layout at 1px opacity so iOS Safari keeps decoding frames -->
+    <video
+      id="camera-video"
+      class="hidden-video"
+      autoplay
+      playsinline
+      webkit-playsinline="true"
+      muted
+    ></video>
+
+    <!-- Hidden native camera / photo picker fallback -->
+    <input
+      id="photo-input"
+      type="file"
+      accept="image/*"
+      class="sr-only"
+      aria-label="Upload or capture a photo"
+    />
+
+    <!-- Full-bleed hardware-accelerated ASCII Canvas -->
+    <canvas id="ascii-canvas" class="viewfinder-canvas" aria-label="Live ASCII camera output"></canvas>
+
+    <!-- Shutter Flash Overlay -->
+    <div id="shutter-flash" class="shutter-flash" aria-hidden="true"></div>
+
+    <!-- Transient HUD Toast / Pinch Readout -->
+    <div id="hud-toast" class="hud-toast" role="status" aria-live="polite"></div>
+
+    <!-- Top Floating HUD -->
+    <header class="top-hud">
+      <div class="hud-group">
+        <div id="status-pill" class="glass-pill status-pill" title="Active source and ASCII grid resolution">
+          <span id="status-dot" class="status-dot status-dot--demo" aria-hidden="true"></span>
+          <span id="status-label" class="mono-readout">DEMO</span>
+          <span class="pill-divider" aria-hidden="true"></span>
+          <span id="grid-readout" class="mono-readout muted">84×52</span>
+        </div>
+      </div>
+
+      <div class="hud-group">
+        <button
+          id="btn-mirror"
+          type="button"
+          class="icon-btn"
+          aria-label="Toggle horizontal mirror"
+          aria-pressed="false"
+          title="Mirror image"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2.5 2.5" />
+            <polygon points="8 7 3 12 8 17 8 7" />
+            <polygon points="16 7 21 12 16 17 16 7" />
+          </svg>
+        </button>
+
+        <button
+          id="btn-upload"
+          type="button"
+          class="icon-btn"
+          aria-label="Convert a photo from library"
+          title="Load photo"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2.5" />
+            <circle cx="8.5" cy="9.5" r="1.5" />
+            <path d="M21 15l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" />
+          </svg>
+        </button>
+
+        <button
+          id="btn-source-toggle"
+          type="button"
+          class="glass-pill action-pill"
+          aria-label="Switch between live camera and demo scene"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3l2-3h8l2 3h3a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+          <span id="source-toggle-text">Camera</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Initial / Permission Launch Overlay -->
+    <section id="launch-overlay" class="launch-overlay" aria-label="Start camera prompt">
+      <div class="launch-card">
+        <div class="launch-header">
+          <span class="launch-mark mono-readout" aria-hidden="true">@#+=:.</span>
+          <h1 class="launch-title">ASCII Camera</h1>
+          <p id="launch-subtitle" class="launch-subtitle">
+            Real-time typographic viewfinder tuned for iPhone, iPad, and Android cameras.
+          </p>
+        </div>
+
+        <div id="launch-error" class="launch-error" hidden></div>
+
+        <div class="launch-actions">
+          <button id="btn-start-camera" type="button" class="primary-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3l2-3h8l2 3h3a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+            <span>Start Live Camera</span>
+          </button>
+
+          <div class="launch-secondary-row">
+            <button id="btn-launch-photo" type="button" class="secondary-btn">
+              Use Photo
+            </button>
+            <button id="btn-launch-demo" type="button" class="secondary-btn">
+              Explore Demo
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom / Side Control Dock -->
+    <section class="control-dock" aria-label="Camera controls">
+      <!-- Expandable Adjustments Sheet -->
+      <div id="adjustments-sheet" class="adjustments-sheet" hidden>
+        <div class="sheet-header">
+          <span class="sheet-title">Optical Controls</span>
+          <div class="sheet-header-actions">
+            <button id="btn-reset-settings" type="button" class="text-btn">Reset</button>
+            <button id="btn-close-adjustments" type="button" class="close-mini-btn" aria-label="Close optical controls">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Character Set Picker -->
+        <div class="control-block">
+          <span class="control-label">Character Ramp</span>
+          <div id="charset-pills" class="pill-strip" role="radiogroup" aria-label="Character set"></div>
+        </div>
+
+        <!-- Density Slider -->
+        <div class="control-block">
+          <div class="slider-row-head">
+            <label for="slider-density" class="control-label">Resolution</label>
+            <span id="val-density" class="mono-readout value-tag">84 cols</span>
+          </div>
+          <input
+            id="slider-density"
+            type="range"
+            min="32"
+            max="160"
+            step="2"
+            value="84"
+            class="range-slider"
+          />
+        </div>
+
+        <!-- Contrast Slider -->
+        <div class="control-block">
+          <div class="slider-row-head">
+            <label for="slider-contrast" class="control-label">Contrast</label>
+            <span id="val-contrast" class="mono-readout value-tag">1.15×</span>
+          </div>
+          <input
+            id="slider-contrast"
+            type="range"
+            min="0.5"
+            max="2.5"
+            step="0.05"
+            value="1.15"
+            class="range-slider"
+          />
+        </div>
+
+        <!-- Brightness Slider -->
+        <div class="control-block">
+          <div class="slider-row-head">
+            <label for="slider-brightness" class="control-label">Exposure</label>
+            <span id="val-brightness" class="mono-readout value-tag">0</span>
+          </div>
+          <input
+            id="slider-brightness"
+            type="range"
+            min="-70"
+            max="70"
+            step="2"
+            value="0"
+            class="range-slider"
+          />
+        </div>
+
+        <!-- Invert Toggle -->
+        <div class="toggle-row">
+          <span class="control-label">Invert Luminance</span>
+          <button
+            id="btn-invert"
+            type="button"
+            class="switch-btn"
+            role="switch"
+            aria-checked="false"
+            aria-label="Invert luminance mapping"
+          >
+            <span class="switch-thumb"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Color Mode Strip -->
+      <div id="palette-strip" class="palette-strip" role="radiogroup" aria-label="Color palette"></div>
+
+      <!-- Primary Shutter Bar -->
+      <div class="shutter-bar">
+        <button
+          id="btn-adjustments"
+          type="button"
+          class="deck-btn"
+          aria-label="Toggle optical adjustments"
+          aria-expanded="false"
+          aria-controls="adjustments-sheet"
+          title="Adjustments"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <circle cx="9" cy="7" r="2" fill="currentColor" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+            <circle cx="15" cy="17" r="2" fill="currentColor" />
+          </svg>
+        </button>
+
+        <button
+          id="btn-shutter"
+          type="button"
+          class="shutter-btn"
+          aria-label="Capture ASCII frame"
+          title="Capture frame"
+        >
+          <span class="shutter-inner"></span>
+        </button>
+
+        <button
+          id="btn-flip"
+          type="button"
+          class="deck-btn"
+          aria-label="Flip between front and rear camera"
+          title="Flip camera"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 10a8 8 0 0 0-14.3-4.8L3 8" />
+            <polyline points="3 3 3 8 8 8" />
+            <path d="M4 14a8 8 0 0 0 14.3 4.8L21 16" />
+            <polyline points="21 21 21 16 16 16" />
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Capture Review Modal -->
+    <aside id="capture-modal" class="capture-modal" role="dialog" aria-modal="true" aria-label="Captured ASCII frame" hidden>
+      <div class="capture-header">
+        <button id="btn-close-capture" type="button" class="glass-pill action-pill">
+          Done
+        </button>
+
+        <div class="segmented-control" role="tablist" aria-label="Capture view format">
+          <button id="tab-preview-img" type="button" class="seg-btn is-active" role="tab" aria-selected="true">
+            Visual
+          </button>
+          <button id="tab-preview-txt" type="button" class="seg-btn" role="tab" aria-selected="false">
+            ASCII Text
+          </button>
+        </div>
+
+        <span id="capture-meta" class="mono-readout muted">84×52</span>
+      </div>
+
+      <div class="capture-stage">
+        <img id="capture-img" class="capture-img" alt="Captured ASCII art frame" />
+        <pre id="capture-text" class="capture-text" hidden></pre>
+      </div>
+
+      <footer class="capture-footer">
+        <button id="btn-save-png" type="button" class="primary-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span id="save-png-label">Save PNG</span>
+        </button>
+
+        <button id="btn-copy-text" type="button" class="secondary-btn">
+          Copy Text
+        </button>
+
+        <button id="btn-download-txt" type="button" class="secondary-btn">
+          .TXT
+        </button>
+      </footer>
+    </aside>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
