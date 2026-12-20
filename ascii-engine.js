@@ -137,8 +137,9 @@ export class AsciiEngine {
     this.viewportWidth = Math.floor(cssWidth);
     this.viewportHeight = Math.floor(cssHeight);
 
-    const targetW = Math.floor(this.viewportWidth * this.dpr);
-    const targetH = Math.floor(this.viewportHeight * this.dpr);
+    // Keep canvas dimensions even so H.264 / MP4 hardware encoders (MediaRecorder) work reliably
+    const targetW = Math.max(2, Math.floor(this.viewportWidth * this.dpr) & ~1);
+    const targetH = Math.max(2, Math.floor(this.viewportHeight * this.dpr) & ~1);
 
     if (this.displayCanvas.width !== targetW || this.displayCanvas.height !== targetH) {
       this.displayCanvas.width = targetW;

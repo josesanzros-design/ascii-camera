@@ -61,6 +61,13 @@
     <!-- Transient HUD Toast / Pinch Readout -->
     <div id="hud-toast" class="hud-toast" role="status" aria-live="polite"></div>
 
+    <!-- Active Video Recording Timer Pill -->
+    <div id="rec-indicator" class="rec-pill" role="status" aria-live="off" hidden>
+      <span class="rec-dot" aria-hidden="true"></span>
+      <span class="mono-readout">REC</span>
+      <span id="rec-timer" class="mono-readout">00:00</span>
+    </div>
+
     <!-- Top Floating HUD -->
     <header class="top-hud">
       <div class="hud-group">
@@ -244,6 +251,30 @@
       <!-- Quick Color Mode Strip -->
       <div id="palette-strip" class="palette-strip" role="radiogroup" aria-label="Color palette"></div>
 
+      <!-- Photo / Video Mode Switch -->
+      <div id="capture-mode-switch" class="mode-switch" role="radiogroup" aria-label="Capture mode">
+        <button
+          id="mode-photo"
+          type="button"
+          class="mode-btn is-active"
+          data-capture-mode="photo"
+          role="radio"
+          aria-checked="true"
+        >
+          Photo
+        </button>
+        <button
+          id="mode-video"
+          type="button"
+          class="mode-btn"
+          data-capture-mode="video"
+          role="radio"
+          aria-checked="false"
+        >
+          Video
+        </button>
+      </div>
+
       <!-- Primary Shutter Bar -->
       <div class="shutter-bar">
         <button
@@ -291,13 +322,13 @@
     </section>
 
     <!-- Capture Review Modal -->
-    <aside id="capture-modal" class="capture-modal" role="dialog" aria-modal="true" aria-label="Captured ASCII frame" hidden>
+    <aside id="capture-modal" class="capture-modal" role="dialog" aria-modal="true" aria-label="Captured ASCII media" hidden>
       <div class="capture-header">
         <button id="btn-close-capture" type="button" class="glass-pill action-pill">
           Done
         </button>
 
-        <div class="segmented-control" role="tablist" aria-label="Capture view format">
+        <div id="capture-photo-tabs" class="segmented-control" role="tablist" aria-label="Capture view format">
           <button id="tab-preview-img" type="button" class="seg-btn is-active" role="tab" aria-selected="true">
             Visual
           </button>
@@ -306,15 +337,28 @@
           </button>
         </div>
 
+        <span id="capture-video-badge" class="capture-badge" hidden>Recorded Video</span>
+
         <span id="capture-meta" class="mono-readout muted">160×100</span>
       </div>
 
       <div class="capture-stage">
         <img id="capture-img" class="capture-img" alt="Captured ASCII art frame" />
         <pre id="capture-text" class="capture-text" hidden></pre>
+        <video
+          id="capture-video"
+          class="capture-video"
+          controls
+          playsinline
+          webkit-playsinline="true"
+          loop
+          autoplay
+          muted
+          hidden
+        ></video>
       </div>
 
-      <footer class="capture-footer">
+      <footer id="capture-photo-actions" class="capture-footer">
         <button id="btn-save-png" type="button" class="primary-btn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -330,6 +374,21 @@
 
         <button id="btn-download-txt" type="button" class="secondary-btn">
           .TXT
+        </button>
+      </footer>
+
+      <footer id="capture-video-actions" class="capture-footer capture-footer--video" hidden>
+        <button id="btn-export-video" type="button" class="primary-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span id="export-video-label">Export Video</span>
+        </button>
+
+        <button id="btn-download-video" type="button" class="secondary-btn" hidden>
+          <span id="download-video-label">Download</span>
         </button>
       </footer>
     </aside>

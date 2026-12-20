@@ -11,7 +11,7 @@ A fast, mobile-first web app that transforms your iPhone, iPad, Android, or desk
 - **5 Color Palettes** — Mono, Full Color, Phosphor Green, Amber CRT, and Paper Ink.
 - **6 Character Ramps** — Classic, Detailed, Blocks (`░▒▓█`), Minimal, Binary, and Dots.
 - **Optical Controls & Touch Gestures** — Adjust column resolution, contrast, exposure, and luminance invert; double-tap the viewfinder to flip cameras; pinch with two fingers to adjust ASCII density.
-- **Capture & Share** — Snap a frame, inspect both the crisp PNG and raw ASCII text, save/share directly to Apple Photos or Android Photos via the Web Share API, copy ASCII text to clipboard, or download `.txt`.
+- **Photo & Video Capture** — Snap a high-res PNG + raw ASCII text frame, or record live ASCII video (30 fps) with real-time palette/effect changes and export/share directly as MP4 (or WebM) via the Web Share API or direct download.
 - **Photo & Demo Modes** — Convert any image from your photo library or explore the built-in animated demo scene without a camera.
 - **Add to Home Screen (PWA)** — Installable directly from Safari (Share → Add to Home Screen) or Chrome on Android.
 

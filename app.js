@@ -17,16 +17,28 @@ const PALETTE_SWATCHES = {
   paper: '#f4f1ea',
 };
 
+const CANDIDATE_VIDEO_MIMES = [
+  'video/mp4;codecs=avc1.42E01E',
+  'video/mp4;codecs=avc1',
+  'video/mp4',
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
+];
+
 const $ = (id) => document.getElementById(id);
 
 class AsciiCameraApp {
   constructor() {
     // DOM elements
+    this.appShell = $('app');
     this.canvas = $('ascii-canvas');
     this.video = $('camera-video');
     this.photoInput = $('photo-input');
     this.shutterFlash = $('shutter-flash');
     this.hudToast = $('hud-toast');
+    this.recIndicator = $('rec-indicator');
+    this.recTimer = $('rec-timer');
 
     this.statusDot = $('status-dot');
     this.statusLabel = $('status-label');
@@ -59,20 +71,31 @@ class AsciiCameraApp {
     this.valBrightness = $('val-brightness');
     this.btnInvert = $('btn-invert');
 
+    this.modePhotoBtn = $('mode-photo');
+    this.modeVideoBtn = $('mode-video');
     this.btnShutter = $('btn-shutter');
     this.btnFlip = $('btn-flip');
 
     this.captureModal = $('capture-modal');
     this.btnCloseCapture = $('btn-close-capture');
+    this.capturePhotoTabs = $('capture-photo-tabs');
+    this.captureVideoBadge = $('capture-video-badge');
     this.tabPreviewImg = $('tab-preview-img');
     this.tabPreviewTxt = $('tab-preview-txt');
     this.captureMeta = $('capture-meta');
     this.captureImg = $('capture-img');
     this.captureText = $('capture-text');
+    this.captureVideo = $('capture-video');
+    this.capturePhotoActions = $('capture-photo-actions');
+    this.captureVideoActions = $('capture-video-actions');
     this.btnSavePng = $('btn-save-png');
     this.savePngLabel = $('save-png-label');
     this.btnCopyText = $('btn-copy-text');
     this.btnDownloadTxt = $('btn-download-txt');
+    this.btnExportVideo = $('btn-export-video');
+    this.exportVideoLabel = $('export-video-label');
+    this.btnDownloadVideo = $('btn-download-video');
+    this.downloadVideoLabel = $('download-video-label');
 
     // Engine & State
     this.engine = new AsciiEngine(this.canvas);
@@ -86,13 +109,27 @@ class AsciiCameraApp {
 
     // Source mode: 'demo' | 'camera' | 'photo'
     this.sourceMode = 'demo';
+    // Capture mode: 'photo' | 'video'
+    this.captureMode = 'photo';
     this.mediaStream = null;
     this.loadedImage = null;
     this.isSwitchingCamera = false;
     this.rafId = null;
     this.isPaused = false;
     this.lastCapture = null;
+    this.lastVideo = null;
     this.toastTimer = null;
+
+    // Video recording state
+    this.isRecording = false;
+    this.isStoppingRecording = false;
+    this.mediaRecorder = null;
+    this.recordingStream = null;
+    this.recordingChunks = [];
+    this.recordingMimeType = '';
+    this.recordingStartTime = 0;
+    this.recordingTimerId = null;
+    this.pendingResize = false;
 
     // Touch gesture state
     this.lastTapTime = 0;
@@ -103,6 +140,7 @@ class AsciiCameraApp {
     this._buildControls();
     this._bindEvents();
     this._syncControlUI();
+    this._syncCaptureModeUI();
     this._handleResize();
     this._checkSecureContextNotice();
     this._updateStatusHUD();
@@ -196,6 +234,9 @@ class AsciiCameraApp {
     // Pause animation loop when backgrounded to save mobile battery
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        if (this.isRecording) {
+          this.stopRecording();
+        }
         this._stopLoop();
       } else {
         this._handleResize();
@@ -298,8 +339,12 @@ class AsciiCameraApp {
       this._renderStaticIfNeeded();
     });
 
+    // Capture mode switch (Photo / Video)
+    this.modePhotoBtn.addEventListener('click', () => this._setCaptureMode('photo'));
+    this.modeVideoBtn.addEventListener('click', () => this._setCaptureMode('video'));
+
     // Primary camera actions
-    this.btnShutter.addEventListener('click', () => this.captureFrame());
+    this.btnShutter.addEventListener('click', () => this._onShutterAction());
     this.btnFlip.addEventListener('click', () => this.flipCamera());
 
     // Canvas touch gestures: double-tap to flip camera, two-finger pinch to adjust ASCII density
@@ -321,15 +366,19 @@ class AsciiCameraApp {
     this.btnSavePng.addEventListener('click', () => this.saveCapturedPng());
     this.btnCopyText.addEventListener('click', () => this.copyCapturedText());
     this.btnDownloadTxt.addEventListener('click', () => this.downloadCapturedTxt());
+    this.btnExportVideo.addEventListener('click', () => this.exportCapturedVideo());
+    this.btnDownloadVideo.addEventListener('click', () => this.downloadCapturedVideo());
 
     // Keyboard shortcuts for desktop & iPad external keyboards
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT') return;
       if (e.code === 'Space' && this.captureModal.hidden && this.launchOverlay.hidden) {
         e.preventDefault();
-        this.captureFrame();
+        this._onShutterAction();
       } else if (e.key === 'Escape') {
-        if (!this.captureModal.hidden) {
+        if (this.isRecording) {
+          this.stopRecording();
+        } else if (!this.captureModal.hidden) {
           this.closeCaptureModal();
         } else if (!this.adjustmentsSheet.hidden) {
           this.adjustmentsSheet.hidden = true;
@@ -388,6 +437,12 @@ class AsciiCameraApp {
   }
 
   _handleResize() {
+    // Keep canvas pixel dimensions stable while MediaRecorder is actively encoding
+    if (this.isRecording) {
+      this.pendingResize = true;
+      return;
+    }
+    this.pendingResize = false;
     this.engine.resize(window.innerWidth, window.innerHeight);
     this._renderStaticIfNeeded();
   }
@@ -592,8 +647,13 @@ class AsciiCameraApp {
         const demoCanvas = this.demoScene.render(now);
         result = this.engine.renderFrame(demoCanvas, demoCanvas.width, demoCanvas.height);
       } else if (this.sourceMode === 'photo' && this.loadedImage) {
-        // Photo mode only needs re-render on settings/resize changes
-        return;
+        // Keep feeding frames into the canvas while actively recording video in Photo mode
+        if (!this.isRecording) return;
+        result = this.engine.renderFrame(
+          this.loadedImage,
+          this.loadedImage.naturalWidth,
+          this.loadedImage.naturalHeight
+        );
       }
 
       if (result && now - lastHudUpdate > 240) {
@@ -612,6 +672,224 @@ class AsciiCameraApp {
     }
   }
 
+  _setCaptureMode(mode) {
+    if (this.isRecording || (mode !== 'photo' && mode !== 'video')) return;
+    if (this.captureMode === mode) return;
+    this.captureMode = mode;
+    this._syncCaptureModeUI();
+    this.showToast(mode === 'video' ? 'Video mode' : 'Photo mode', 1100);
+  }
+
+  _syncCaptureModeUI() {
+    const isVideo = this.captureMode === 'video';
+    this.modePhotoBtn.classList.toggle('is-active', !isVideo);
+    this.modePhotoBtn.setAttribute('aria-checked', String(!isVideo));
+    this.modePhotoBtn.disabled = this.isRecording;
+
+    this.modeVideoBtn.classList.toggle('is-active', isVideo);
+    this.modeVideoBtn.setAttribute('aria-checked', String(isVideo));
+    this.modeVideoBtn.disabled = this.isRecording;
+
+    this.btnShutter.classList.toggle('is-video-mode', isVideo);
+    this.btnShutter.classList.toggle('is-recording', this.isRecording);
+
+    if (this.isRecording) {
+      this.btnShutter.setAttribute('aria-label', 'Stop video recording');
+      this.btnShutter.title = 'Stop recording';
+    } else if (isVideo) {
+      this.btnShutter.setAttribute('aria-label', 'Start video recording');
+      this.btnShutter.title = 'Record video';
+    } else {
+      this.btnShutter.setAttribute('aria-label', 'Capture ASCII frame');
+      this.btnShutter.title = 'Capture frame';
+    }
+  }
+
+  _onShutterAction() {
+    if (this.captureMode === 'video') {
+      if (this.isRecording) {
+        this.stopRecording();
+      } else {
+        this.startRecording();
+      }
+    } else {
+      this.captureFrame();
+    }
+  }
+
+  _getSupportedVideoMimeType() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    if (typeof MediaRecorder.isTypeSupported !== 'function') return '';
+    for (const mime of CANDIDATE_VIDEO_MIMES) {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    }
+    return '';
+  }
+
+  startRecording() {
+    if (this.isRecording || this.isStoppingRecording) return;
+
+    if (typeof MediaRecorder === 'undefined' || typeof this.canvas.captureStream !== 'function') {
+      this.showToast('Video recording is not supported in this browser', 2600);
+      return;
+    }
+
+    let stream = null;
+    try {
+      stream = this.canvas.captureStream(30);
+    } catch {
+      this.showToast('Unable to start canvas video stream', 2400);
+      return;
+    }
+
+    const mimeType = this._getSupportedVideoMimeType();
+    let recorder = null;
+    try {
+      const options = { videoBitsPerSecond: 6_000_000 };
+      if (mimeType) {
+        options.mimeType = mimeType;
+      }
+      recorder = new MediaRecorder(stream, options);
+    } catch {
+      try {
+        recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      } catch {
+        stream.getTracks().forEach((track) => track.stop());
+        this.showToast('Could not initialize video recorder', 2400);
+        return;
+      }
+    }
+
+    this.recordingStream = stream;
+    this.mediaRecorder = recorder;
+    this.recordingChunks = [];
+    this.recordingMimeType = recorder.mimeType || mimeType || 'video/webm';
+    this.recordingStartTime = performance.now();
+    this.isRecording = true;
+    this.isStoppingRecording = false;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) {
+        this.recordingChunks.push(e.data);
+      }
+    };
+
+    recorder.onerror = () => {
+      this._cleanupRecordingState();
+      this.showToast('Recording error occurred', 2200);
+    };
+
+    recorder.onstop = () => {
+      const durationMs = Math.max(0, performance.now() - this.recordingStartTime);
+      const rawMime = recorder.mimeType || this.recordingMimeType || 'video/webm';
+      const chunks = this.recordingChunks.slice();
+      this._cleanupRecordingState();
+
+      if (!chunks.length) {
+        this.showToast('Recording was too short');
+        return;
+      }
+
+      const blob = new Blob(chunks, { type: rawMime });
+      if (!blob.size) {
+        this.showToast('Recording was empty');
+        return;
+      }
+
+      const isMp4 = rawMime.toLowerCase().includes('mp4');
+      const ext = isMp4 ? 'mp4' : 'webm';
+      const cleanMime = isMp4 ? 'video/mp4' : 'video/webm';
+
+      if (this.lastVideo && this.lastVideo.url) {
+        URL.revokeObjectURL(this.lastVideo.url);
+      }
+
+      const url = URL.createObjectURL(blob);
+      this.lastVideo = {
+        blob,
+        url,
+        mimeType: rawMime,
+        cleanMime,
+        ext,
+        durationMs,
+        grid: { ...this.engine.lastGrid },
+      };
+
+      this._openVideoCaptureModal(this.lastVideo);
+    };
+
+    try {
+      recorder.start(250);
+    } catch {
+      this._cleanupRecordingState();
+      this.showToast('Failed to start video recording', 2400);
+      return;
+    }
+
+    if (navigator.vibrate) {
+      navigator.vibrate(20);
+    }
+
+    this.appShell.classList.add('is-recording');
+    this.recIndicator.hidden = false;
+    this.recTimer.textContent = '00:00';
+    this._syncCaptureModeUI();
+
+    clearInterval(this.recordingTimerId);
+    this.recordingTimerId = setInterval(() => {
+      const elapsed = performance.now() - this.recordingStartTime;
+      this.recTimer.textContent = this._formatDuration(elapsed);
+    }, 200);
+
+    this.showToast('Recording video', 1200);
+  }
+
+  stopRecording() {
+    if (!this.isRecording || this.isStoppingRecording) return;
+    this.isStoppingRecording = true;
+    clearInterval(this.recordingTimerId);
+    this.recordingTimerId = null;
+
+    if (navigator.vibrate) {
+      navigator.vibrate(15);
+    }
+
+    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        this._cleanupRecordingState();
+      }
+    } else {
+      this._cleanupRecordingState();
+    }
+  }
+
+  _cleanupRecordingState() {
+    clearInterval(this.recordingTimerId);
+    this.recordingTimerId = null;
+
+    if (this.recordingStream) {
+      this.recordingStream.getTracks().forEach((track) => track.stop());
+      this.recordingStream = null;
+    }
+
+    this.mediaRecorder = null;
+    this.recordingChunks = [];
+    this.isRecording = false;
+    this.isStoppingRecording = false;
+
+    this.appShell.classList.remove('is-recording');
+    this.recIndicator.hidden = true;
+    this._syncCaptureModeUI();
+
+    if (this.pendingResize) {
+      this._handleResize();
+    }
+  }
+
   async captureFrame() {
     // Tactile shutter flash feedback
     this.shutterFlash.classList.add('is-flashing');
@@ -627,6 +905,13 @@ class AsciiCameraApp {
     const capture = await this.engine.capture();
     this.lastCapture = capture;
 
+    this.captureVideo.pause();
+    this.captureVideo.hidden = true;
+    this.captureVideoBadge.hidden = true;
+    this.captureVideoActions.hidden = true;
+
+    this.capturePhotoTabs.hidden = false;
+    this.capturePhotoActions.hidden = false;
     this.captureImg.src = capture.dataUrl;
     this.captureText.textContent = capture.text;
     this.captureMeta.textContent = `${capture.grid.cols}×${capture.grid.rows}`;
@@ -635,7 +920,53 @@ class AsciiCameraApp {
     this.captureModal.hidden = false;
   }
 
+  _openVideoCaptureModal(videoData) {
+    this.capturePhotoTabs.hidden = true;
+    this.capturePhotoActions.hidden = true;
+    this.captureImg.hidden = true;
+    this.captureText.hidden = true;
+
+    this.captureVideoBadge.hidden = false;
+    this.captureVideo.hidden = false;
+    this.captureVideo.src = videoData.url;
+    this.captureVideo.currentTime = 0;
+    this.captureVideo.play().catch(() => {});
+
+    const durationLabel = this._formatDuration(videoData.durationMs);
+    const sizeLabel = this._formatFileSize(videoData.blob.size);
+    this.captureMeta.textContent = `${durationLabel} · ${sizeLabel} · ${videoData.ext.toUpperCase()}`;
+
+    let canShareVideo = false;
+    if (this.isTouchDevice && navigator.canShare && navigator.share) {
+      try {
+        const probe = new File([videoData.blob], `ascii-camera.${videoData.ext}`, {
+          type: videoData.cleanMime,
+        });
+        canShareVideo = navigator.canShare({ files: [probe] });
+      } catch {
+        canShareVideo = false;
+      }
+    }
+
+    if (canShareVideo) {
+      this.exportVideoLabel.textContent = 'Share / Save Video';
+      this.downloadVideoLabel.textContent = `.${videoData.ext.toUpperCase()}`;
+      this.btnDownloadVideo.hidden = false;
+      this.captureVideoActions.classList.add('has-secondary');
+    } else {
+      this.exportVideoLabel.textContent = `Export ${videoData.ext.toUpperCase()}`;
+      this.btnDownloadVideo.hidden = true;
+      this.captureVideoActions.classList.remove('has-secondary');
+    }
+
+    this.captureVideoActions.hidden = false;
+    this.captureModal.hidden = false;
+  }
+
   closeCaptureModal() {
+    if (this.captureVideo) {
+      this.captureVideo.pause();
+    }
     this.captureModal.hidden = true;
   }
 
@@ -681,6 +1012,44 @@ class AsciiCameraApp {
     this.showToast('Saved PNG');
   }
 
+  async exportCapturedVideo() {
+    if (!this.lastVideo) return;
+    const filename = `ascii-camera-${Date.now()}.${this.lastVideo.ext}`;
+
+    // Prefer native Share Sheet on mobile so users can save straight to Apple Photos / Android Gallery
+    if (this.isTouchDevice && navigator.canShare && navigator.share) {
+      try {
+        const file = new File([this.lastVideo.blob], filename, {
+          type: this.lastVideo.cleanMime,
+        });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            files: [file],
+            title: 'ASCII Camera Video',
+          });
+          this.showToast('Shared video');
+          return;
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+
+    this.downloadCapturedVideo();
+  }
+
+  downloadCapturedVideo() {
+    if (!this.lastVideo) return;
+    const filename = `ascii-camera-${Date.now()}.${this.lastVideo.ext}`;
+    const link = document.createElement('a');
+    link.href = this.lastVideo.url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    this.showToast(`Exported .${this.lastVideo.ext}`);
+  }
+
   async copyCapturedText() {
     if (!this.lastCapture || !this.lastCapture.text) return;
     try {
@@ -713,6 +1082,20 @@ class AsciiCameraApp {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     this.showToast('Downloaded .txt');
+  }
+
+  _formatDuration(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  _formatFileSize(bytes) {
+    if (bytes < 1024 * 1024) {
+      return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   showToast(message, durationMs = 1700) {
