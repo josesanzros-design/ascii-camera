@@ -1,7 +1,7 @@
 import { AsciiEngine, CHARSETS, COLOR_MODES, DemoScene } from './ascii-engine.js';
 
 const DEFAULT_SETTINGS = {
-  cols: 84,
+  cols: 160,
   charset: 'classic',
   colorMode: 'mono',
   contrast: 1.15,
@@ -110,15 +110,17 @@ class AsciiCameraApp {
   }
 
   _initResponsiveDefaultCols() {
-    // Choose a crisp, legible starting column density based on screen width
+    // Choose a fine, high-resolution starting column density based on screen width
     const w = window.innerWidth;
-    let initialCols = 88;
+    let initialCols = 176;
     if (w < 430) {
-      initialCols = 68; // iPhone / Android phone portrait
+      initialCols = 128; // iPhone / Android phone portrait
     } else if (w < 900) {
-      initialCols = 92; // iPad / tablet
+      initialCols = 176; // iPad / tablet portrait
+    } else if (w < 1400) {
+      initialCols = 224; // Laptop / iPad landscape
     } else {
-      initialCols = 112; // Desktop / iPad landscape
+      initialCols = 260; // Wide desktop
     }
     DEFAULT_SETTINGS.cols = initialCols;
     this.engine.updateSettings({ cols: initialCols });
@@ -366,8 +368,10 @@ class AsciiCameraApp {
       e.preventDefault();
       const dist = this._touchDistance(e.touches[0], e.touches[1]);
       const scale = dist / this.pinchStartDist;
+      const minCols = Number(this.sliderDensity.min) || 32;
+      const maxCols = Number(this.sliderDensity.max) || 320;
       // Spreading fingers zooms in (larger characters = fewer columns); pinching gives finer detail
-      const nextCols = Math.round(Math.max(32, Math.min(160, this.pinchStartCols / scale)));
+      const nextCols = Math.round(Math.max(minCols, Math.min(maxCols, this.pinchStartCols / scale)));
       if (nextCols !== this.engine.settings.cols) {
         this.engine.updateSettings({ cols: nextCols });
         this._syncControlUI();

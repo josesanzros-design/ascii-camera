@@ -882,8 +882,8 @@ button {
   background: #111115;
   border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
-  font-size: clamp(6px, 1.4vw, 11px);
-  line-height: 1.05;
+  font-size: clamp(4px, 0.85vw, 9px);
+  line-height: 1;
   color: var(--text-primary);
   white-space: pre;
   user-select: text;

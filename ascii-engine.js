@@ -87,7 +87,7 @@ export class AsciiEngine {
 
     // State / settings
     this.settings = {
-      cols: 84,
+      cols: 160,
       charset: 'classic',
       colorMode: 'mono',
       contrast: 1.15,
@@ -103,18 +103,26 @@ export class AsciiEngine {
     this.viewportWidth = 0;
     this.viewportHeight = 0;
     this.dpr = 1;
+    this._cachedFontKey = '';
+    this._cachedCharW = 0;
 
     this._measureCharAspect();
+    if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        this._measureCharAspect();
+        this._cachedFontKey = '';
+      });
+    }
   }
 
   _measureCharAspect() {
     const ctx = this.displayCtx;
     ctx.save();
-    ctx.font = '600 20px "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+    ctx.font = '600 40px "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace';
     const w = ctx.measureText('MMMMMMMMMM').width / 10;
     ctx.restore();
-    if (w > 4 && w < 20) {
-      this.charAspect = w / 20;
+    if (w > 8 && w < 40) {
+      this.charAspect = w / 40;
     }
   }
 
@@ -124,8 +132,8 @@ export class AsciiEngine {
 
   resize(cssWidth, cssHeight) {
     if (!cssWidth || !cssHeight) return;
-    // Cap DPR at 2 on mobile to keep GPU fill rate smooth and battery cool
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Allow up to 3x DPR so fine high-resolution ASCII glyphs stay razor-sharp on Retina screens
+    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
     this.viewportWidth = Math.floor(cssWidth);
     this.viewportHeight = Math.floor(cssHeight);
 
@@ -143,7 +151,7 @@ export class AsciiEngine {
    * while preserving monospace glyph proportions.
    */
   _computeGrid() {
-    const cols = Math.max(24, Math.min(180, Math.round(this.settings.cols)));
+    const cols = Math.max(24, Math.min(320, Math.round(this.settings.cols)));
     const cellW = this.viewportWidth / cols;
     // Line height matches natural character aspect ratio so circles stay round
     const cellH = cellW / this.charAspect;
@@ -189,6 +197,8 @@ export class AsciiEngine {
 
     const sctx = this.sampleCtx;
     sctx.save();
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'medium';
     if (this.settings.mirror) {
       sctx.translate(cols, 0);
       sctx.scale(-1, 1);
@@ -225,20 +235,35 @@ export class AsciiEngine {
     const totalGridH = rows * cellH;
     const offsetY = (this.viewportHeight - totalGridH) * 0.5;
 
-    const fontSize = Math.max(5, cellH * 0.96);
-    ctx.font = `600 ${fontSize.toFixed(2)}px "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+    const fontSize = Math.max(2, cellH);
+    const fontKey = `600 ${fontSize.toFixed(2)}px "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+    ctx.font = fontKey;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
+
+    // Measure actual monospace glyph advance at this size so high-res rows stay centered and aligned
+    if (this._cachedFontKey !== fontKey) {
+      const measured = ctx.measureText('MMMMMMMMMM').width / 10;
+      this._cachedCharW = measured > 0 ? measured : cellW;
+      this._cachedFontKey = fontKey;
+    }
+    const drawCharW = this._cachedCharW;
+    const stepX = Math.min(drawCharW, cellW);
+    const offsetX = Math.max(0, (this.viewportWidth - stepX * cols) * 0.5);
 
     const lines = new Array(rows);
 
     if (mode.colored) {
-      // Full-color mode: render per non-space character with color quantization caching
+      // Full-color mode: batch contiguous characters sharing the same quantized color for smooth high-res FPS
       let lastStyle = '';
       for (let y = 0; y < rows; y++) {
         let lineStr = '';
         const drawY = offsetY + y * cellH;
         const rowOffset = y * cols * 4;
+
+        let runStr = '';
+        let runStyle = '';
+        let runStartX = 0;
 
         for (let x = 0; x < cols; x++) {
           const i = rowOffset + x * 4;
@@ -262,44 +287,53 @@ export class AsciiEngine {
           const ch = chars[charIdx];
           lineStr += ch;
 
-          if (ch !== ' ') {
-            // Boost dark colors slightly so colored glyphs remain readable on obsidian bg
-            const qr = (Math.min(255, Math.round(r * 1.12 + 12)) & 0xf8);
-            const qg = (Math.min(255, Math.round(g * 1.12 + 12)) & 0xf8);
-            const qb = (Math.min(255, Math.round(b * 1.12 + 12)) & 0xf8);
-            const style = `rgb(${qr},${qg},${qb})`;
-            if (style !== lastStyle) {
-              ctx.fillStyle = style;
-              lastStyle = style;
+          if (ch === ' ') {
+            if (runStr) {
+              if (runStyle !== lastStyle) {
+                ctx.fillStyle = runStyle;
+                lastStyle = runStyle;
+              }
+              ctx.fillText(runStr, offsetX + runStartX * stepX, drawY, runStr.length * stepX);
+              runStr = '';
+              runStyle = '';
             }
-            ctx.fillText(ch, x * cellW, drawY);
+            continue;
+          }
+
+          // Boost dark colors slightly so colored glyphs remain readable on obsidian bg
+          const qr = Math.min(255, Math.round(r * 1.12 + 12)) & 0xf0;
+          const qg = Math.min(255, Math.round(g * 1.12 + 12)) & 0xf0;
+          const qb = Math.min(255, Math.round(b * 1.12 + 12)) & 0xf0;
+          const style = `rgb(${qr},${qg},${qb})`;
+
+          if (style === runStyle) {
+            runStr += ch;
+          } else {
+            if (runStr) {
+              if (runStyle !== lastStyle) {
+                ctx.fillStyle = runStyle;
+                lastStyle = runStyle;
+              }
+              ctx.fillText(runStr, offsetX + runStartX * stepX, drawY, runStr.length * stepX);
+            }
+            runStyle = style;
+            runStr = ch;
+            runStartX = x;
           }
         }
-        lines[y] = lineStr;
-      }
-    } else if (mode.shaded && mode.tint) {
-      // Shaded monochrome mode (Mono, Phosphor, Amber):
-      // Bucket into 4 subtle luminance alpha levels for cinematic depth while keeping fillText super fast,
-      // OR fast single-pass per row when high density. Actually drawing row string once per row is
-      // dramatically faster (~60 calls/frame) and produces crisp, authentic terminal ASCII!
-      ctx.fillStyle = mode.fg;
-      for (let y = 0; y < rows; y++) {
-        let lineStr = '';
-        const rowOffset = y * cols * 4;
-        for (let x = 0; x < cols; x++) {
-          const i = rowOffset + x * 4;
-          let lum = 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
-          lum = (lum - 128) * contrast + 128 + brightness;
-          lum = lum < 0 ? 0 : lum > 255 ? 255 : lum;
-          if (effectiveInvert) lum = 255 - lum;
-          const charIdx = Math.round((lum / 255) * maxCharIdx);
-          lineStr += chars[charIdx];
+
+        if (runStr) {
+          if (runStyle !== lastStyle) {
+            ctx.fillStyle = runStyle;
+            lastStyle = runStyle;
+          }
+          ctx.fillText(runStr, offsetX + runStartX * stepX, drawY, runStr.length * stepX);
         }
+
         lines[y] = lineStr;
-        ctx.fillText(lineStr, 0, offsetY + y * cellH);
       }
     } else {
-      // Paper / flat monochrome mode: one fillText call per row
+      // Monochrome / Phosphor / Amber / Paper modes: one fast fillText call per row
       ctx.fillStyle = mode.fg;
       for (let y = 0; y < rows; y++) {
         let lineStr = '';
@@ -314,7 +348,7 @@ export class AsciiEngine {
           lineStr += chars[charIdx];
         }
         lines[y] = lineStr;
-        ctx.fillText(lineStr, 0, offsetY + y * cellH);
+        ctx.fillText(lineStr, offsetX, offsetY + y * cellH, this.viewportWidth);
       }
     }
 
