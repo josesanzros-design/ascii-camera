@@ -1,4 +1,4 @@
-import { AsciiEngine, CHARSETS, COLOR_MODES, DemoScene } from './ascii-engine.js';
+import { AsciiEngine, CHARSETS, COLOR_MODES, DemoScene } from './ascii-engine.js?v=3';
 
 const DEFAULT_SETTINGS = {
   cols: 160,
@@ -71,6 +71,7 @@ class AsciiCameraApp {
     this.valBrightness = $('val-brightness');
     this.btnInvert = $('btn-invert');
 
+    this.modeSwitch = $('capture-mode-switch');
     this.modePhotoBtn = $('mode-photo');
     this.modeVideoBtn = $('mode-video');
     this.btnShutter = $('btn-shutter');
@@ -101,9 +102,10 @@ class AsciiCameraApp {
     this.engine = new AsciiEngine(this.canvas);
     this.demoScene = new DemoScene(640, 480);
 
-    // Prefer rear camera on mobile/tablet touch devices, front webcam on desktop
+    // Prefer rear camera on mobile/tablet touch devices (including iPadOS desktop-class Safari), front webcam on desktop
     this.isTouchDevice =
       window.matchMedia('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints || 0) > 1 ||
       /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     this.facingMode = this.isTouchDevice ? 'environment' : 'user';
 
@@ -339,9 +341,15 @@ class AsciiCameraApp {
       this._renderStaticIfNeeded();
     });
 
-    // Capture mode switch (Photo / Video)
-    this.modePhotoBtn.addEventListener('click', () => this._setCaptureMode('photo'));
-    this.modeVideoBtn.addEventListener('click', () => this._setCaptureMode('video'));
+    // Capture mode switch (Photo / Video) with container delegation for reliable mobile taps
+    if (this.modeSwitch) {
+      this.modeSwitch.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-capture-mode]');
+        if (btn && !btn.disabled) {
+          this._setCaptureMode(btn.dataset.captureMode);
+        }
+      });
+    }
 
     // Primary camera actions
     this.btnShutter.addEventListener('click', () => this._onShutterAction());
@@ -747,7 +755,7 @@ class AsciiCameraApp {
     const mimeType = this._getSupportedVideoMimeType();
     let recorder = null;
     try {
-      const options = { videoBitsPerSecond: 6_000_000 };
+      const options = { videoBitsPerSecond: 6000000 };
       if (mimeType) {
         options.mimeType = mimeType;
       }
@@ -821,7 +829,12 @@ class AsciiCameraApp {
     };
 
     try {
-      recorder.start(250);
+      const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+      if (isSafari) {
+        recorder.start();
+      } else {
+        recorder.start(500);
+      }
     } catch {
       this._cleanupRecordingState();
       this.showToast('Failed to start video recording', 2400);
@@ -929,7 +942,7 @@ class AsciiCameraApp {
     this.captureVideoBadge.hidden = false;
     this.captureVideo.hidden = false;
     this.captureVideo.src = videoData.url;
-    this.captureVideo.currentTime = 0;
+    this.captureVideo.load();
     this.captureVideo.play().catch(() => {});
 
     const durationLabel = this._formatDuration(videoData.durationMs);
@@ -1108,6 +1121,12 @@ class AsciiCameraApp {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
+const bootApp = () => {
   new AsciiCameraApp();
-});
+};
+
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', bootApp);
+} else {
+  bootApp();
+}

@@ -570,41 +570,53 @@ button {
 
 /* Photo / Video Mode Switcher */
 .mode-switch {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
+  gap: 3px;
+  padding: 3px;
   border-radius: var(--radius-pill);
   background: var(--surface-glass);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-subtle);
+  touch-action: manipulation;
 }
 
 .mode-btn {
-  height: 26px;
-  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  min-width: 74px;
+  padding: 0 16px;
   border-radius: var(--radius-pill);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--text-secondary);
-  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease;
+  touch-action: manipulation;
+  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 100ms ease;
 }
 
 .mode-btn:hover:not(:disabled) {
   color: var(--text-primary);
 }
 
+.mode-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
 .mode-btn.is-active {
-  background: var(--surface-elevated-hover);
-  color: var(--text-primary);
+  background: var(--accent-cta);
+  color: var(--accent-cta-ink);
 }
 
 .mode-btn[data-capture-mode='video'].is-active {
-  background: rgba(239, 68, 68, 0.24);
-  color: #fecaca;
+  background: #ef4444;
+  color: #ffffff;
 }
 
 .mode-btn:disabled {
@@ -1091,6 +1103,8 @@ button {
   }
 
   .mode-btn {
+    height: 30px;
+    min-width: 56px;
     padding: 0 9px;
     font-size: 10.5px;
   }
